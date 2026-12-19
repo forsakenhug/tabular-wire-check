@@ -65,6 +65,33 @@ class WireTests(unittest.TestCase):
         self.assertEqual(nan.returncode, 2)
         self.assertIn("JSONL line 1", nan.stderr)
 
+    def test_duplicate_csv_headers_report_positions_not_names(self):
+        content = BOM + b'who," Amount ",amount,,"",id\r\nA,1,2,,,7\r\n'
+        options = ("--delimiter", "comma", "--unique-headers")
+        result = self.run_cli("import.csv", content, *options)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["duplicate_header_columns"], [[2, 3], [4, 5]])
+        self.assertNotIn("Amount", result.stdout)
+        self.assertEqual(self.run_cli("import.csv", content, "--delimiter", "comma").returncode, 0)
+
+    def test_only_first_logical_record_is_checked(self):
+        result = self.run_cli("notes.csv", b'\n"first\nfield";last\r\nsame;same\r\n',
+                              "--delimiter", "semicolon", "--unique-headers")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["duplicate_header_columns"], [])
+
+    def test_quoted_separator_in_header_and_auto_dialect(self):
+        result = self.run_cli("same.csv", b'"city, state"," CITY, STATE "\r\nA,B\r\n',
+                              "--unique-headers")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["duplicate_header_columns"], [[1, 2]])
+
+    def test_duplicate_header_policy_is_csv_only(self):
+        result = self.run_cli("unsupported.jsonl", b'{"a":1}\n', "--unique-headers")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("CSV-only", result.stderr)
+
     def test_explicit_policy_separates_width_and_bom_violations(self):
         result = self.run_cli("uneven.csv", b"a,b\r\nc\r\n", "--delimiter", "comma",
                               "--columns", "2", "--bom", "required")

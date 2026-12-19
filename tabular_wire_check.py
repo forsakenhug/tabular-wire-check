@@ -61,6 +61,15 @@ def select_csv(physical, choice, columns):
     return possible[0]
 
 
+def duplicate_headers(physical, delimiter):
+    records = csv.reader(physical, delimiter=delimiter, strict=True)
+    header = next(record for record in records if record)
+    positions = {}
+    for column, value in enumerate(header, 1):
+        positions.setdefault(value.strip().lower(), []).append(column)
+    return [group for group in positions.values() if len(group) > 1]
+
+
 def unexpected_constant(value):
     raise ValueError(f"{value} is not JSON")
 
@@ -84,6 +93,8 @@ def main(argv=None):
     parser.add_argument("--format", choices=("csv", "jsonl"), help="otherwise inferred from extension")
     parser.add_argument("--delimiter", choices=("auto", *DELIMITERS), default="auto")
     parser.add_argument("--columns", type=int, help="required CSV column count")
+    parser.add_argument("--unique-headers", action="store_true",
+                        help="require unique CSV header names after trimming and lowercase comparison")
     parser.add_argument("--bom", choices=("required", "forbidden"), help="optional UTF-8 BOM policy")
     parser.add_argument("--newline", choices=("LF", "CRLF", "CR"), help="required logical record separator")
     args = parser.parse_args(argv)
@@ -93,8 +104,8 @@ def main(argv=None):
         parser.error("unknown file format; use --format")
     if args.columns is not None and args.columns < 1:
         parser.error("--columns must be positive")
-    if mode == "jsonl" and (args.columns is not None or args.delimiter != "auto"):
-        parser.error("--columns and --delimiter are CSV-only")
+    if mode == "jsonl" and (args.columns is not None or args.delimiter != "auto" or args.unique_headers):
+        parser.error("--columns, --delimiter and --unique-headers are CSV-only")
     try:
         with args.file.open("rb") as stream:
             raw = stream.read(MAX_BYTES + 1)
@@ -110,6 +121,11 @@ def main(argv=None):
             shape = jsonl_records(physical)
         info.update(shape)
         errors = []
+        if args.unique_headers:
+            duplicates = duplicate_headers(physical, DELIMITERS[info["delimiter"]])
+            info["duplicate_header_columns"] = duplicates
+            if duplicates:
+                errors.append("CSV header names are not unique")
         if args.bom is not None and info["utf8_bom"] != (args.bom == "required"):
             errors.append(f"UTF-8 BOM policy: {args.bom}")
         if args.columns is not None and set(info["widths"]) != {args.columns}:
